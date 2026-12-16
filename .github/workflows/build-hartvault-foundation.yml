@@ -49,6 +49,28 @@ jobs:
               return s
 
 
+          def patch_settings(s):
+              old = 'pluginManagement {\n    repositories {\n        google()\n        mavenCentral()\n        gradlePluginPortal()\n    }'
+              new = """pluginManagement {
+              resolutionStrategy {
+                  eachPlugin {
+                      if (requested.id.id == "com.google.devtools.ksp" && requested.version == "2.0.0-1.0.21") {
+                          useModule("com.google.devtools.ksp:symbol-processing-gradle-plugin:2.0.0-1.0.21")
+                      }
+                  }
+              }
+              repositories {
+                  exclusiveContent {
+                      forRepository { mavenCentral() }
+                      filter { includeGroup("com.google.devtools.ksp") }
+                  }
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }"""
+              return replace_once(s, old, new)
+
+
           def patch_manifest(s):
               label = 'android:label="@string/app_name"'
               if s.count(label) != 2:
@@ -135,6 +157,7 @@ jobs:
 
 
           def prepare(root):
+              settings = root / 'settings.gradle.kts'
               gradle = root / 'app/build.gradle.kts'
               manifest = root / 'app/src/main/AndroidManifest.xml'
               wrapper = root / 'gradle/wrapper/gradle-wrapper.properties'
@@ -145,7 +168,7 @@ jobs:
               new_files = {xml / 'hartvault_no_backup_legacy.xml': legacy_rules(), xml / 'hartvault_no_backup.xml': modern_rules()}
               if any(p.exists() for p in new_files):
                   raise ValueError('Overlay already applied or filename collision')
-              changes = {gradle: patch_gradle(gradle.read_text()), manifest: patch_manifest(manifest.read_text()), wrapper: patch_wrapper(wrapper.read_text()), **new_files}
+              changes = {settings: patch_settings(settings.read_text()), gradle: patch_gradle(gradle.read_text()), manifest: patch_manifest(manifest.read_text()), wrapper: patch_wrapper(wrapper.read_text()), **new_files}
               for p, value in changes.items():
                   p.parent.mkdir(parents=True, exist_ok=True)
                   p.write_text(value, encoding='utf-8')
@@ -201,6 +224,13 @@ jobs:
                   patched = patch_manifest(source)
                   self.assertTrue(all(not line or line.strip() for line in patched.splitlines()))
                   ET.fromstring(patched)
+              def test_ksp_resolution(self):
+                  source = 'pluginManagement {\n    repositories {\n        google()\n        mavenCentral()\n        gradlePluginPortal()\n    }\n}\nrootProject.name = "KeePassDX"\n'
+                  result = patch_settings(source)
+                  self.assertIn('useModule("com.google.devtools.ksp:symbol-processing-gradle-plugin:2.0.0-1.0.21")', result)
+                  self.assertIn('filter { includeGroup("com.google.devtools.ksp") }', result)
+                  self.assertTrue(result.endswith('rootProject.name = "KeePassDX"\n'))
+                  with self.assertRaises(ValueError): patch_settings(result)
               def test_backup_rejected(self):
                   with self.assertRaises(ValueError): verify_manifest(self.final().replace('allowBackup="false"','allowBackup="true"'))
               def test_internet_rejected(self):
@@ -290,7 +320,7 @@ jobs:
           tar --exclude=.git -czf "$OUT/HartVault-foundation-corresponding-source.tar.gz" .
           printf 'Upstream commit: %s\nGradle: 8.14.2\nBuild type: non-debuggable TEST, temporary signing key\n' "$COMMIT" > "$OUT/build-info.txt"
           chmod +x gradlew
-          ./gradlew --no-daemon :database:testReleaseUnitTest :app:testLibreReleaseUnitTest :app:assembleLibreRelease
+          ./gradlew --no-daemon --stacktrace --info :database:testReleaseUnitTest :app:testLibreReleaseUnitTest :app:assembleLibreRelease
           mapfile -t apks < <(find app/build/outputs/apk/libre/release -type f -name '*-unsigned.apk')
           [[ ${#apks[@]} -eq 1 ]]
           # Verify alignment and sign with one temporary, disposable key. Never upload the key.

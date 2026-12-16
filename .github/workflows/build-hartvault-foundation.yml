@@ -298,6 +298,325 @@ jobs:
 
           if __name__ == '__main__': unittest.main(verbosity=2)
           HARTVAULT_FILE_END
+          cat > ui_overlay.py <<'HARTVAULT_UI_END'
+          """HartVault native presentation overlay; preserve upstream vault engine and attribution."""
+          from pathlib import Path
+          import sys
+          import xml.etree.ElementTree as ET
+
+          PATCHES = {
+            "app/src/main/AndroidManifest.xml": [
+              [
+                "android:label=\"HartVault Foundation - TEST\"",
+                "android:label=\"HartVault\"",
+                3
+              ],
+              [
+                "android:icon=\"@mipmap/ic_launcher\"",
+                "android:icon=\"@drawable/hartvault_logo\"",
+                2
+              ],
+              [
+                "android:roundIcon=\"@mipmap/ic_launcher_round\"",
+                "android:roundIcon=\"@drawable/hartvault_logo\"",
+                1
+              ]
+            ],
+            "app/src/main/res/values/donottranslate.xml": [
+              [
+                "<string name=\"app_name\" translatable=\"false\">KeePassDX</string>",
+                "<string name=\"app_name\" translatable=\"false\">HartVault</string>",
+                1
+              ],
+              [
+                "<string name=\"app_name_part1\" translatable=\"false\">KeePass</string>",
+                "<string name=\"app_name_part1\" translatable=\"false\">HartVault</string>",
+                1
+              ],
+              [
+                "<string name=\"database_default_name\" translatable=\"false\">KeePassDX Database</string>",
+                "<string name=\"database_default_name\" translatable=\"false\">HartVault</string>",
+                1
+              ]
+            ],
+            "app/src/main/res/values/strings.xml": [
+              [
+                "<string name=\"keyboard_label\">Magikeyboard (KeePassDX)</string>",
+                "<string name=\"keyboard_label\">HartVault keyboard</string>",
+                1
+              ],
+              [
+                "<string name=\"credential_provider_service_name\">KeePassDX Credential Provider</string>",
+                "<string name=\"credential_provider_service_name\">HartVault credential provider</string>",
+                1
+              ]
+            ],
+            "app/src/main/java/com/kunzisoft/keepass/settings/PreferencesUtil.kt": [
+              [
+                "context.getString(R.string.list_style_brightness_follow_system))",
+                "context.getString(R.string.list_style_brightness_night))",
+                1
+              ]
+            ],
+            "app/src/main/res/values/colors.xml": [
+              [
+                "<color name=\"forest_theme_night_primary\">@color/green</color>",
+                "<color name=\"forest_theme_night_primary\">#75B4FF</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_primaryDark\">#1A251C</color>",
+                "<color name=\"forest_theme_night_primaryDark\">#0F1726</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_onPrimary\">@color/white</color>",
+                "<color name=\"forest_theme_night_onPrimary\">#102340</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_primaryContainer\">@color/green</color>",
+                "<color name=\"forest_theme_night_primaryContainer\">#2469D1</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_onPrimaryContainer\">@color/white</color>",
+                "<color name=\"forest_theme_night_onPrimaryContainer\">#FFFFFF</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_secondary\">@color/orange</color>",
+                "<color name=\"forest_theme_night_secondary\">#83B9F5</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_onSecondary\">@color/green_black_light</color>",
+                "<color name=\"forest_theme_night_onSecondary\">#0C2344</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_secondaryContainer\">@color/orange</color>",
+                "<color name=\"forest_theme_night_secondaryContainer\">#1A3552</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_onSecondaryContainer\">@color/green_black_light</color>",
+                "<color name=\"forest_theme_night_onSecondaryContainer\">#D9E9FF</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_tertiary\">#FFB953</color>",
+                "<color name=\"forest_theme_night_tertiary\">#65D2AC</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_onTertiary\">#452B00</color>",
+                "<color name=\"forest_theme_night_onTertiary\">#083B30</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_tertiaryContainer\">#633F00</color>",
+                "<color name=\"forest_theme_night_tertiaryContainer\">#174C40</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_onTertiaryContainer\">#FFDDB4</color>",
+                "<color name=\"forest_theme_night_onTertiaryContainer\">#D3FCEB</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_background\">#182219</color>",
+                "<color name=\"forest_theme_night_background\">#0F1726</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_onBackground\">#E2E3DD</color>",
+                "<color name=\"forest_theme_night_onBackground\">#F1F5FC</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_surface\">#1A251C</color>",
+                "<color name=\"forest_theme_night_surface\">#0F1726</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_onSurface\">#E2E3DD</color>",
+                "<color name=\"forest_theme_night_onSurface\">#F1F5FC</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_surfaceContainerLowest\">#27332A</color>",
+                "<color name=\"forest_theme_night_surfaceContainerLowest\">#0D1421</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_surfaceContainerLow\">#223025</color>",
+                "<color name=\"forest_theme_night_surfaceContainerLow\">#162235</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_surfaceContainer\">#212f24</color>",
+                "<color name=\"forest_theme_night_surfaceContainer\">#18283C</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_surfaceContainerHigh\">#1D2C21</color>",
+                "<color name=\"forest_theme_night_surfaceContainerHigh\">#1B3049</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_surfaceContainerHighest\">#1B2B1E</color>",
+                "<color name=\"forest_theme_night_surfaceContainerHighest\">#243C58</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_surfaceVariant\">#424940</color>",
+                "<color name=\"forest_theme_night_surfaceVariant\">#1B2A40</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_onSurfaceVariant\">#C2C9BD</color>",
+                "<color name=\"forest_theme_night_onSurfaceVariant\">#A8BBD3</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_outline\">#8C9388</color>",
+                "<color name=\"forest_theme_night_outline\">#637B99</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_inverseOnSurface\">#1A1C19</color>",
+                "<color name=\"forest_theme_night_inverseOnSurface\">#162235</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_inverseSurface\">#E2E3DD</color>",
+                "<color name=\"forest_theme_night_inverseSurface\">#E4EBF8</color>",
+                1
+              ],
+              [
+                "<color name=\"forest_theme_night_inversePrimary\">#006E1C</color>",
+                "<color name=\"forest_theme_night_inversePrimary\">#1556A8</color>",
+                1
+              ]
+            ],
+            "app/src/main/java/com/kunzisoft/keepass/activities/FileDatabaseSelectActivity.kt": [
+              [
+                "    private var mDatabaseFileUri: Uri? = null",
+                "    private var mDatabaseFileUri: Uri? = null\n\n    // The primary vault uses app-private storage. Existing external vaults remain supported.\n    private fun hartVaultFile(): java.io.File =\n        java.io.File(filesDir, \"HartVault.kdbx\")\n\n    private fun updateHartVaultStartButton() {\n        (createDatabaseButtonView as? android.widget.Button)?.text =\n            if (hartVaultFile().exists()) \"Unlock HartVault\" else \"Get started\"\n    }",
+                1
+              ],
+              [
+                "        databaseFilesViewModel.doForDefaultDatabase { databaseFileUri ->\n            launchMainCredentialActivityWithPath(databaseFileUri)\n        }",
+                "        if (savedInstanceState == null && mSpecialMode == SpecialMode.DEFAULT && hartVaultFile().isFile) {\n            launchMainCredentialActivityWithPath(Uri.fromFile(hartVaultFile()))\n        } else if (savedInstanceState == null) {\n            databaseFilesViewModel.doForDefaultDatabase { databaseFileUri ->\n                launchMainCredentialActivityWithPath(databaseFileUri)\n            }\n        }",
+                1
+              ],
+              [
+                "    private fun createNewDatabaseFile() {\n        createDatabaseFile(createDatabaseFileResultLauncher)\n    }",
+                "    private fun createNewDatabaseFile() {\n        if (mSpecialMode != SpecialMode.DEFAULT) return\n        val vault = hartVaultFile()\n        if (vault.exists()) {\n            if (vault.isFile) launchMainCredentialActivityWithPath(Uri.fromFile(vault))\n            return\n        }\n        // Use the original credential dialog and encrypted database creation service.\n        // No password is written to preferences and no empty file is created beforehand.\n        mDatabaseFileUri = Uri.fromFile(vault)\n        if (supportFragmentManager.findFragmentByTag(\"passwordDialog\") == null) {\n            SetMainCredentialDialogFragment.getInstance(true)\n                .show(supportFragmentManager, \"passwordDialog\")\n        }\n    }",
+                1
+              ],
+              [
+                "        specialTitle?.isVisible = this.isContributingUser()",
+                "        specialTitle?.visibility = View.GONE\n        updateHartVaultStartButton()",
+                1
+              ],
+              [
+                "                // Create the new database\n                mDatabaseViewModel.createDatabase(databaseUri, mainCredential)",
+                "                // Never allow a create operation to overwrite an existing managed vault.\n                if (databaseUri == Uri.fromFile(hartVaultFile()) && hartVaultFile().exists()) {\n                    Snackbar.make(coordinatorLayout, \"Vault already exists. Unlock it instead.\", Snackbar.LENGTH_LONG).show()\n                    return\n                }\n                mDatabaseViewModel.createDatabase(databaseUri, mainCredential)",
+                1
+              ]
+            ],
+            "app/src/main/res/layout/activity_file_selection.xml": [
+              [
+                "                    <LinearLayout\n                        android:id=\"@+id/file_selection_title_container\"\n                        android:layout_width=\"match_parent\"\n                        android:layout_height=\"wrap_content\"\n                        app:layout_collapseMode=\"parallax\"\n                        android:layoutDirection=\"ltr\"\n                        android:layout_gravity=\"center_horizontal|bottom\"\n                        android:gravity=\"center\"\n                        android:orientation=\"horizontal\"\n                        android:paddingBottom=\"36dp\">\n                        <TextView\n                            android:id=\"@+id/file_selection_title_part_1\"\n                            android:layout_width=\"wrap_content\"\n                            android:layout_height=\"wrap_content\"\n                            android:textSize=\"32sp\"\n                            android:textStyle=\"bold\"\n                            android:shadowColor=\"#AD000000\"\n                            android:shadowDx=\"0\"\n                            android:shadowDy=\"2\"\n                            android:shadowRadius=\"2\"\n                            android:paddingTop=\"?attr/actionBarSize\"\n                            android:textColor=\"?attr/colorPrimaryContainer\"\n                            android:gravity=\"center\"\n                            android:text=\"@string/app_name_part1\"/>\n                        <TextView\n                            android:id=\"@+id/file_selection_title_part_2\"\n                            android:layout_width=\"wrap_content\"\n                            android:layout_height=\"wrap_content\"\n                            android:layout_marginStart=\"2dp\"\n                            android:layout_marginLeft=\"2dp\"\n                            android:textSize=\"32sp\"\n                            android:textStyle=\"bold\"\n                            android:shadowColor=\"#AD000000\"\n                            android:shadowDx=\"0\"\n                            android:shadowDy=\"2\"\n                            android:shadowRadius=\"2\"\n                            android:paddingTop=\"?attr/actionBarSize\"\n                            android:textColor=\"?attr/colorSecondary\"\n                            android:gravity=\"center\"\n                            android:text=\"@string/app_name_part2\"/>\n                        <TextView\n                            android:id=\"@+id/file_selection_title_part_3\"\n                            android:layout_width=\"wrap_content\"\n                            android:layout_height=\"wrap_content\"\n                            android:layout_marginStart=\"8dp\"\n                            android:layout_marginLeft=\"8dp\"\n                            android:paddingHorizontal=\"4dp\"\n                            android:textSize=\"32sp\"\n                            android:textStyle=\"bold\"\n                            android:visibility=\"gone\"\n                            android:shadowColor=\"#AD000000\"\n                            android:shadowDx=\"0\"\n                            android:shadowDy=\"2\"\n                            android:shadowRadius=\"2\"\n                            android:paddingTop=\"?attr/actionBarSize\"\n                            android:textColor=\"?attr/colorSecondaryContainer\"\n                            android:gravity=\"center\"\n                            android:text=\"@string/app_name_part3\"/>\n                    </LinearLayout>",
+                "                    <LinearLayout\n                        android:id=\"@+id/file_selection_title_container\"\n                        android:layout_width=\"match_parent\"\n                        android:layout_height=\"wrap_content\"\n                        app:layout_collapseMode=\"parallax\"\n                        android:layout_gravity=\"center_horizontal|bottom\"\n                        android:gravity=\"center\"\n                        android:orientation=\"vertical\"\n                        android:paddingTop=\"64dp\"\n                        android:paddingBottom=\"24dp\"\n                        android:paddingLeft=\"24dp\"\n                        android:paddingRight=\"24dp\">\n                        <ImageView\n                            android:layout_width=\"88dp\"\n                            android:layout_height=\"88dp\"\n                            android:src=\"@drawable/hartvault_logo\"\n                            android:contentDescription=\"HartVault logo\"/>\n                        <TextView\n                            android:id=\"@+id/file_selection_title_part_1\"\n                            android:layout_width=\"wrap_content\"\n                            android:layout_height=\"wrap_content\"\n                            android:layout_marginTop=\"20dp\"\n                            android:text=\"HartVault\"\n                            android:textColor=\"#F1F5FC\"\n                            android:textSize=\"32sp\"\n                            android:textStyle=\"bold\"/>\n                        <TextView\n                            android:id=\"@+id/file_selection_title_part_2\"\n                            android:layout_width=\"match_parent\"\n                            android:layout_height=\"wrap_content\"\n                            android:layout_marginTop=\"12dp\"\n                            android:gravity=\"center\"\n                            android:text=\"Your passwords. Your device.\"\n                            android:textColor=\"#A8BBD3\"\n                            android:textSize=\"16sp\"/>\n                        <TextView\n                            android:id=\"@+id/file_selection_title_part_3\"\n                            android:layout_width=\"wrap_content\"\n                            android:layout_height=\"wrap_content\"\n                            android:visibility=\"gone\"/>\n                        <TextView\n                            android:layout_width=\"match_parent\"\n                            android:layout_height=\"wrap_content\"\n                            android:gravity=\"center\"\n                            android:layout_marginTop=\"14dp\"\n                            android:text=\"Get started to create your private encrypted vault. No account or cloud storage is needed.\"\n                            android:textColor=\"#D9E9FF\"\n                            android:textSize=\"14sp\"/>\n                        <TextView\n                            android:layout_width=\"wrap_content\"\n                            android:layout_height=\"wrap_content\"\n                            android:layout_marginTop=\"16dp\"\n                            android:text=\"TEST BUILD - USE DUMMY PASSWORDS\"\n                            android:textColor=\"#75B4FF\"\n                            android:textSize=\"11sp\"/>\n                    </LinearLayout>",
+                1
+              ],
+              [
+                "android:background=\"@drawable/background_repeat\"\n            android:backgroundTint=\"?android:attr/textColor\"",
+                "android:background=\"#0F1726\"",
+                1
+              ],
+              [
+                "        <androidx.constraintlayout.widget.ConstraintLayout\n            android:id=\"@+id/file_selection_buttons_container\"\n            android:layout_width=\"match_parent\"\n            android:layout_height=\"wrap_content\"\n            app:layout_constraintBottom_toTopOf=\"@+id/screenshot_mode_banner\"\n            android:background=\"?attr/colorSurface\">\n\n            <androidx.constraintlayout.widget.Guideline\n                android:id=\"@+id/guideline_buttons\"\n                android:layout_width=\"wrap_content\"\n                android:layout_height=\"wrap_content\"\n                android:orientation=\"vertical\"\n                app:layout_constraintGuide_percent=\"0.5\" />\n\n            <Button\n                android:id=\"@+id/create_database_button\"\n                android:layout_width=\"0dp\"\n                android:layout_height=\"wrap_content\"\n                app:icon=\"@drawable/ic_database_plus_white_24dp\"\n                app:iconGravity=\"start\"\n                app:layout_constraintStart_toStartOf=\"parent\"\n                app:layout_constraintEnd_toStartOf=\"@+id/guideline_buttons\"\n                app:layout_constraintTop_toTopOf=\"parent\"\n                app:layout_constraintBottom_toBottomOf=\"parent\"\n                android:focusable=\"true\"\n                style=\"@style/KeepassDXStyle.Button.Secondary\"\n                android:text=\"@string/create_keepass_file\"/>\n\n            <Button\n                android:id=\"@+id/open_database_button\"\n                android:layout_width=\"0dp\"\n                android:layout_height=\"wrap_content\"\n                android:text=\"@string/select_database_file\"\n                app:icon=\"@drawable/ic_folder_white_24dp\"\n                app:iconGravity=\"start\"\n                app:layout_constraintStart_toEndOf=\"@+id/create_database_button\"\n                app:layout_constraintEnd_toEndOf=\"parent\"\n                app:layout_constraintHorizontal_bias=\"0.5\"\n                app:layout_constraintTop_toTopOf=\"parent\"\n                app:layout_constraintBottom_toBottomOf=\"parent\"\n                android:focusable=\"true\"\n                style=\"@style/KeepassDXStyle.Button.Primary\"/>\n        </androidx.constraintlayout.widget.ConstraintLayout>",
+                "        <LinearLayout\n            android:id=\"@+id/file_selection_buttons_container\"\n            android:layout_width=\"match_parent\"\n            android:layout_height=\"wrap_content\"\n            android:orientation=\"vertical\"\n            android:paddingLeft=\"20dp\"\n            android:paddingRight=\"20dp\"\n            android:paddingBottom=\"18dp\"\n            android:background=\"?attr/colorSurface\"\n            app:layout_constraintBottom_toTopOf=\"@+id/screenshot_mode_banner\">\n            <Button\n                android:id=\"@+id/create_database_button\"\n                android:layout_width=\"match_parent\"\n                android:layout_height=\"wrap_content\"\n                android:minHeight=\"56dp\"\n                android:text=\"Get started\"\n                android:textAllCaps=\"false\"\n                android:textSize=\"16sp\"\n                android:focusable=\"true\"\n                style=\"@style/KeepassDXStyle.Button.Primary\"/>\n            <Button\n                android:id=\"@+id/open_database_button\"\n                android:layout_width=\"match_parent\"\n                android:layout_height=\"wrap_content\"\n                android:layout_marginTop=\"6dp\"\n                android:minHeight=\"48dp\"\n                android:text=\"Open existing vault\"\n                android:textAllCaps=\"false\"\n                android:focusable=\"true\"\n                style=\"@style/KeepassDXStyle.Button.Secondary\"/>\n        </LinearLayout>",
+                1
+              ]
+            ],
+            "app/src/main/java/com/kunzisoft/keepass/activities/GroupActivity.kt": [
+              [
+                "    private var loadingView: ProgressBar? = null",
+                "    private var loadingView: ProgressBar? = null\n    private var hartVaultShowHome = true\n\n    private fun refreshHartVaultHome() {\n        val normal = mSpecialMode == SpecialMode.DEFAULT && mGroupViewModel.groupUIState.value.loaded\n        findViewById<View>(R.id.hartvault_nav)?.isVisible = normal\n        findViewById<View>(R.id.hartvault_home_panel)?.isVisible =\n            normal && hartVaultShowHome && mGroupViewModel.isCurrentGroupIsRoot\n        findViewById<View>(R.id.hartvault_home_tab)?.isSelected = hartVaultShowHome\n        findViewById<View>(R.id.hartvault_vault_tab)?.isSelected = !hartVaultShowHome\n    }",
+                1
+              ],
+              [
+                "        loadingView = findViewById(R.id.loading)",
+                "        loadingView = findViewById(R.id.loading)\n\n        findViewById<View>(R.id.hartvault_search)?.setOnClickListener {\n            if (mGroupViewModel.databaseActionsAllowed()) mSearchViewModel.activateSearch()\n        }\n        findViewById<View>(R.id.hartvault_home_tab)?.setOnClickListener {\n            hartVaultShowHome = true\n            mSearchViewModel.deactivateSearch()\n            if (!mGroupViewModel.isCurrentGroupIsRoot) mGroupViewModel.loadGroup(null)\n            refreshHartVaultHome()\n        }\n        findViewById<View>(R.id.hartvault_vault_tab)?.setOnClickListener {\n            hartVaultShowHome = false\n            mSearchViewModel.deactivateSearch()\n            refreshHartVaultHome()\n        }\n        findViewById<View>(R.id.hartvault_settings_tab)?.setOnClickListener {\n            SettingsActivity.launch(this@GroupActivity, true)\n        }",
+                1
+              ],
+              [
+                "                            databaseNameView?.text = databaseName",
+                "                            databaseNameView?.text = if (mSpecialMode == SpecialMode.DEFAULT) \"HartVault\" else databaseName",
+                1
+              ],
+              [
+                "                        // Show Buttons\n                        addNodeButtonView?.closeButtonIfOpen()",
+                "                        refreshHartVaultHome()\n                        // Show Buttons\n                        addNodeButtonView?.closeButtonIfOpen()",
+                1
+              ]
+            ],
+            "app/src/main/res/layout/activity_group.xml": [
+              [
+                "                <androidx.recyclerview.widget.RecyclerView\n                    android:id=\"@+id/breadcrumb_list\"",
+                "                <LinearLayout\n                    android:id=\"@+id/hartvault_home_panel\"\n                    android:layout_width=\"match_parent\"\n                    android:layout_height=\"wrap_content\"\n                    android:orientation=\"vertical\"\n                    android:paddingLeft=\"18dp\"\n                    android:paddingRight=\"18dp\"\n                    android:paddingTop=\"8dp\"\n                    android:paddingBottom=\"10dp\"\n                    android:visibility=\"gone\"\n                    app:layout_scrollFlags=\"scroll|snap|enterAlways\">\n                    <TextView\n                        android:id=\"@+id/hartvault_search\"\n                        android:layout_width=\"match_parent\"\n                        android:layout_height=\"56dp\"\n                        android:background=\"@drawable/hartvault_search_bg\"\n                        android:gravity=\"center_vertical\"\n                        android:paddingLeft=\"18dp\"\n                        android:paddingRight=\"18dp\"\n                        android:text=\"Search your vault\"\n                        android:textColor=\"#A8BBD3\"\n                        android:textSize=\"16sp\"\n                        android:clickable=\"true\"\n                        android:focusable=\"true\"/>\n                    <LinearLayout\n                        android:layout_width=\"match_parent\"\n                        android:layout_height=\"wrap_content\"\n                        android:layout_marginTop=\"14dp\"\n                        android:background=\"@drawable/hartvault_card_bg\"\n                        android:orientation=\"vertical\"\n                        android:padding=\"18dp\">\n                        <TextView\n                            android:layout_width=\"match_parent\"\n                            android:layout_height=\"wrap_content\"\n                            android:text=\"YOUR SECURITY STATUS\"\n                            android:textColor=\"#A8C6E8\"\n                            android:textSize=\"12sp\"/>\n                        <TextView\n                            android:layout_width=\"match_parent\"\n                            android:layout_height=\"wrap_content\"\n                            android:layout_marginTop=\"8dp\"\n                            android:text=\"Vault unlocked\"\n                            android:textStyle=\"bold\"\n                            android:textColor=\"#F1F5FC\"\n                            android:textSize=\"25sp\"/>\n                        <TextView\n                            android:layout_width=\"match_parent\"\n                            android:layout_height=\"wrap_content\"\n                            android:layout_marginTop=\"8dp\"\n                            android:text=\"Password health score not yet available\"\n                            android:textColor=\"#A8BBD3\"\n                            android:textSize=\"13sp\"/>\n                    </LinearLayout>\n                    <TextView\n                        android:layout_width=\"match_parent\"\n                        android:layout_height=\"wrap_content\"\n                        android:layout_marginTop=\"18dp\"\n                        android:text=\"Your vault items\"\n                        android:textColor=\"#F1F5FC\"\n                        android:textStyle=\"bold\"\n                        android:textSize=\"18sp\"/>\n                </LinearLayout>\n\n                <androidx.recyclerview.widget.RecyclerView\n                    android:id=\"@+id/breadcrumb_list\"",
+                1
+              ],
+              [
+                "app:layout_constraintBottom_toTopOf=\"@+id/screenshot_mode_banner\"",
+                "app:layout_constraintBottom_toTopOf=\"@+id/hartvault_nav\"",
+                4
+              ],
+              [
+                "        <ProgressBar\n            android:id=\"@+id/loading\"",
+                "        <LinearLayout\n            android:id=\"@+id/hartvault_nav\"\n            android:layout_width=\"match_parent\"\n            android:layout_height=\"wrap_content\"\n            android:orientation=\"horizontal\"\n            android:background=\"#162235\"\n            android:visibility=\"gone\"\n            android:paddingTop=\"2dp\"\n            android:paddingBottom=\"2dp\"\n            app:layout_constraintBottom_toTopOf=\"@+id/screenshot_mode_banner\">\n            <Button\n                android:id=\"@+id/hartvault_home_tab\"\n                android:layout_width=\"0dp\"\n                android:layout_height=\"56dp\"\n                android:layout_weight=\"1\"\n                android:backgroundTint=\"#162235\"\n                android:text=\"Home\"\n                android:textColor=\"@color/hartvault_nav_text\"\n                android:textAllCaps=\"false\"\n                android:textSize=\"13sp\"\n                style=\"@style/Widget.Material3.Button.TextButton\"/>\n            <Button\n                android:id=\"@+id/hartvault_vault_tab\"\n                android:layout_width=\"0dp\"\n                android:layout_height=\"56dp\"\n                android:layout_weight=\"1\"\n                android:backgroundTint=\"#162235\"\n                android:text=\"Vault\"\n                android:textColor=\"@color/hartvault_nav_text\"\n                android:textAllCaps=\"false\"\n                android:textSize=\"13sp\"\n                style=\"@style/Widget.Material3.Button.TextButton\"/>\n            <Button\n                android:id=\"@+id/hartvault_settings_tab\"\n                android:layout_width=\"0dp\"\n                android:layout_height=\"56dp\"\n                android:layout_weight=\"1\"\n                android:backgroundTint=\"#162235\"\n                android:text=\"Settings\"\n                android:textColor=\"@color/hartvault_nav_text\"\n                android:textAllCaps=\"false\"\n                android:textSize=\"13sp\"\n                style=\"@style/Widget.Material3.Button.TextButton\"/>\n        </LinearLayout>\n\n        <ProgressBar\n            android:id=\"@+id/loading\"",
+                1
+              ]
+            ]
+          }
+          NEW_FILES = {
+            "app/src/main/res/drawable/hartvault_logo.xml": "<vector xmlns:android=\"http://schemas.android.com/apk/res/android\"\n    android:width=\"108dp\" android:height=\"108dp\"\n    android:viewportWidth=\"108\" android:viewportHeight=\"108\">\n    <path android:fillColor=\"#2469D1\" android:pathData=\"M0,0 H108 V108 H0 Z\"/>\n    <path android:fillColor=\"#FFFFFF\" android:pathData=\"M21,32 H29 V49 H43 V32 H51 V76 H43 V57 H29 V76 H21 Z\"/>\n    <path android:fillColor=\"#FFFFFF\" android:pathData=\"M55,32 H64 L75,62 L86,32 H95 L79,76 H71 Z\"/>\n</vector>\n",
+            "app/src/main/res/drawable/hartvault_search_bg.xml": "<shape xmlns:android=\"http://schemas.android.com/apk/res/android\" android:shape=\"rectangle\"><solid android:color=\"#18283C\"/><corners android:radius=\"16dp\"/></shape>\n",
+            "app/src/main/res/drawable/hartvault_card_bg.xml": "<shape xmlns:android=\"http://schemas.android.com/apk/res/android\" android:shape=\"rectangle\"><solid android:color=\"#1A3552\"/><corners android:radius=\"20dp\"/></shape>\n",
+            "app/src/main/res/color/hartvault_nav_text.xml": "<selector xmlns:android=\"http://schemas.android.com/apk/res/android\"><item android:state_selected=\"true\" android:color=\"#75B4FF\"/><item android:color=\"#B2C4DB\"/></selector>\n"
+          }
+
+          def apply_ui(root):
+              changes = {}
+              for name, operations in PATCHES.items():
+                  p = root / name
+                  content = p.read_text(encoding="utf-8")
+                  for old, new, count in operations:
+                      if content.count(old) != count:
+                          raise ValueError("Unexpected upstream UI source: " + name + ": " + old[:90])
+                      content = content.replace(old, new)
+                  changes[p] = content
+              for name, content in NEW_FILES.items():
+                  p = root / name
+                  if p.exists():
+                      raise ValueError("UI resource already exists: " + name)
+                  changes[p] = content
+              for p, content in changes.items():
+                  if p.suffix == ".xml":
+                      ET.fromstring(content)
+              for p, content in changes.items():
+                  p.parent.mkdir(parents=True, exist_ok=True)
+                  p.write_text(content, encoding="utf-8")
+                  print("HartVault UI:", p.relative_to(root))
+
+          if __name__ == "__main__":
+              apply_ui(Path(sys.argv[1]))
+          HARTVAULT_UI_END
           cat > build.sh <<'HARTVAULT_FILE_END'
           #!/usr/bin/env bash
           set -euo pipefail
@@ -332,6 +651,7 @@ jobs:
             --output "$WORK/official-gradle-wrapper.jar"
           python3 "$BASE/prepare_foundation.py" replace-wrapper . "$WORK/official-gradle-wrapper.jar"
           python3 "$BASE/prepare_foundation.py" prepare .
+          python3 "$BASE/ui_overlay.py" .
           git diff --check
           git diff --stat
           git diff --binary > "$OUT/upstream-changes.patch"
@@ -371,6 +691,7 @@ jobs:
           printf 'Upstream Gradle unit-test tasks and APK manifest/signature gates completed. Device and security review still required.\n' >> build-info.txt
           HARTVAULT_FILE_END
           python3 test_overlay.py
+          python3 -m py_compile ui_overlay.py
           bash -n build.sh
       - name: Restore pinned-project Gradle dependency cache
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809

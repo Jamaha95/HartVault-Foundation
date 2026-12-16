@@ -110,6 +110,25 @@ jobs:
               return sorted(p for p in perms if p)
 
 
+          def install_verified_wrapper(root, candidate):
+              """Replace a mismatched upstream launcher only with the exact official Gradle JAR."""
+              jar = root / 'gradle/wrapper/gradle-wrapper.jar'
+              current = hashlib.sha256(jar.read_bytes()).hexdigest()
+              print('Upstream wrapper SHA-256:', current, flush=True)
+              data = candidate.read_bytes()
+              actual = hashlib.sha256(data).hexdigest()
+              print('Official wrapper download SHA-256:', actual, flush=True)
+              if actual != WRAPPER_SHA:
+                  raise ValueError('Official Gradle wrapper download checksum mismatch; refusing to execute')
+              if current != WRAPPER_SHA:
+                  jar.write_bytes(data)
+                  print('Replaced upstream wrapper with verified Gradle 8.14.2 wrapper')
+              else:
+                  print('Upstream wrapper already matches official Gradle 8.14.2')
+              if hashlib.sha256(jar.read_bytes()).hexdigest() != WRAPPER_SHA:
+                  raise ValueError('Installed wrapper checksum mismatch')
+
+
           def prepare(root):
               gradle = root / 'app/build.gradle.kts'
               manifest = root / 'app/src/main/AndroidManifest.xml'
@@ -129,15 +148,19 @@ jobs:
 
 
           if __name__ == '__main__':
-              if len(sys.argv) == 3 and sys.argv[1] == 'prepare':
+              if len(sys.argv) == 4 and sys.argv[1] == 'replace-wrapper':
+                  install_verified_wrapper(Path(sys.argv[2]), Path(sys.argv[3]))
+              elif len(sys.argv) == 3 and sys.argv[1] == 'prepare':
                   prepare(Path(sys.argv[2]))
               elif len(sys.argv) == 3 and sys.argv[1] == 'verify':
                   print('Final manifest gate passed; permissions:', ', '.join(verify_manifest(Path(sys.argv[2]).read_text())))
               else:
-                  sys.exit('Usage: prepare_foundation.py prepare SOURCE_DIR | verify APK_MANIFEST_XML')
+                  sys.exit('Usage: prepare_foundation.py replace-wrapper SOURCE_DIR VERIFIED_DOWNLOAD | prepare SOURCE_DIR | verify APK_MANIFEST_XML')
           HARTVAULT_FILE_END
           cat > test_overlay.py <<'HARTVAULT_FILE_END'
           import unittest
+          import tempfile
+          from unittest.mock import patch
           import xml.etree.ElementTree as ET
           from prepare_foundation import *
 
@@ -189,6 +212,31 @@ jobs:
                   self.assertIn('distributionSha256Sum='+GRADLE_SHA,s)
                   with self.assertRaises(ValueError): patch_wrapper(s)
 
+              def test_verified_wrapper_replacement(self):
+                  with tempfile.TemporaryDirectory() as tmp:
+                      root = Path(tmp)
+                      jar = root / 'gradle/wrapper/gradle-wrapper.jar'
+                      jar.parent.mkdir(parents=True)
+                      jar.write_bytes(b'old wrapper')
+                      candidate = root / 'download.jar'
+                      candidate.write_bytes(b'official test fixture')
+                      expected = hashlib.sha256(candidate.read_bytes()).hexdigest()
+                      with patch('prepare_foundation.WRAPPER_SHA', expected):
+                          install_verified_wrapper(root, candidate)
+                          self.assertEqual(jar.read_bytes(), candidate.read_bytes())
+
+              def test_unverified_wrapper_rejected_without_replacement(self):
+                  with tempfile.TemporaryDirectory() as tmp:
+                      root = Path(tmp)
+                      jar = root / 'gradle/wrapper/gradle-wrapper.jar'
+                      jar.parent.mkdir(parents=True)
+                      jar.write_bytes(b'old wrapper')
+                      candidate = root / 'download.jar'
+                      candidate.write_bytes(b'tampered download')
+                      with self.assertRaises(ValueError):
+                          install_verified_wrapper(root, candidate)
+                      self.assertEqual(jar.read_bytes(), b'old wrapper')
+
           if __name__ == '__main__': unittest.main(verbosity=2)
           HARTVAULT_FILE_END
           cat > build.sh <<'HARTVAULT_FILE_END'
@@ -217,10 +265,17 @@ jobs:
           test "$(git rev-parse 'refs/tags/4.6.2^{commit}')" = "$COMMIT"
           git checkout --detach "$COMMIT"
           git submodule update --init --recursive
+          # Retrieve the official launcher from Gradle's own pinned release tag, not from a third party.
+          # Its independently published SHA-256 is enforced before it can be executed.
+          curl --fail --show-error --silent --location --retry 3 --connect-timeout 20 --max-time 180 \
+            --proto '=https' --proto-redir '=https' \
+            'https://raw.githubusercontent.com/gradle/gradle/v8.14.2/gradle/wrapper/gradle-wrapper.jar' \
+            --output "$WORK/official-gradle-wrapper.jar"
+          python3 "$BASE/prepare_foundation.py" replace-wrapper . "$WORK/official-gradle-wrapper.jar"
           python3 "$BASE/prepare_foundation.py" prepare .
           git diff --check
           git diff --stat
-          git diff > "$OUT/upstream-changes.patch"
+          git diff --binary > "$OUT/upstream-changes.patch"
           # Capture corresponding source (including any submodule contents) before Gradle creates outputs.
           tar --exclude=.git -czf "$OUT/HartVault-foundation-corresponding-source.tar.gz" .
           printf 'Upstream commit: %s\nGradle: 8.14.2\nBuild type: non-debuggable TEST, temporary signing key\n' "$COMMIT" > "$OUT/build-info.txt"

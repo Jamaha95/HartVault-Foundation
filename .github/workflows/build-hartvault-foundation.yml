@@ -339,7 +339,19 @@ jobs:
           tar --exclude=.git -czf "$OUT/HartVault-foundation-corresponding-source.tar.gz" .
           printf 'Upstream commit: %s\nGradle: 8.14.2\nBuild type: non-debuggable TEST, temporary signing key\n' "$COMMIT" > "$OUT/build-info.txt"
           chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace --info :database:testReleaseUnitTest :app:testLibreReleaseUnitTest :app:assembleLibreRelease
+          # Retry only recognised transient network failures, never failing tests or security checks.
+          for attempt in 1 2 3 4; do
+            log="$WORK/gradle-attempt-$attempt.log"
+            if ./gradlew --no-daemon --stacktrace --info --continue :database:testReleaseUnitTest :app:testLibreReleaseUnitTest :app:assembleLibreRelease 2>&1 | tee "$log"; then
+              break
+            fi
+            if [[ "$attempt" == 4 ]] || grep -Eq 'tests? completed, [1-9][0-9]* failed|> Task .* FAILED.*[Tt]est|There were failing tests|checksum mismatch' "$log" || ! grep -Eqi '429 Too Many Requests|502 Bad Gateway|503 Service Unavailable|504 Gateway Time[out-]|Connection reset|Read timed out|Connect timed out|Connection timed out|Temporary failure in name resolution' "$log"; then
+              exit 1
+            fi
+            delay=$((30 * 2 ** (attempt - 1)))
+            echo "Temporary dependency download error. Retrying after $delay seconds."
+            sleep "$delay"
+          done
           mapfile -t apks < <(find app/build/outputs/apk/libre/release -type f -name '*-unsigned.apk')
           [[ ${#apks[@]} -eq 1 ]]
           # Verify alignment and sign with one temporary, disposable key. Never upload the key.
@@ -359,10 +371,31 @@ jobs:
           printf 'Upstream Gradle unit-test tasks and APK manifest/signature gates completed. Device and security review still required.\n' >> build-info.txt
           HARTVAULT_FILE_END
           python3 test_overlay.py
+          bash -n build.sh
+      - name: Restore pinned-project Gradle dependency cache
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/modules-2.lock
+            !~/.gradle/caches/modules-2/gc.properties
+          key: hartvault-deps-v1-${{ runner.os }}-${{ runner.arch }}-0d061d3-8.14.2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            hartvault-deps-v1-${{ runner.os }}-${{ runner.arch }}-0d061d3-8.14.2-
       - name: Build pinned KeePassDX foundation and verify APK
+        id: build
         shell: bash
         run: |
           bash "$RUNNER_TEMP/hartvault/build.sh" "$GITHUB_WORKSPACE/hartvault-output"
+      - name: Save downloaded Gradle dependencies for subsequent attempts
+        if: ${{ !cancelled() && (steps.build.outcome == 'success' || steps.build.outcome == 'failure') }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/modules-2.lock
+            !~/.gradle/caches/modules-2/gc.properties
+          key: hartvault-deps-v1-${{ runner.os }}-${{ runner.arch }}-0d061d3-8.14.2-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Downloadable APK and corresponding source
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

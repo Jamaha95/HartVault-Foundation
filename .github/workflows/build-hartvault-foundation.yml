@@ -636,6 +636,20 @@ jobs:
                 "                                val preferred = if (uiState.loaded) intent.getStringExtra(HARTVAULT_TEMPLATE) else null\n                                val requested = preferred?.let { id -> templates.firstOrNull { it.uuid.toString() == id } }\n                                if (preferred != null) intent.removeExtra(HARTVAULT_TEMPLATE)\n                                val targetPosition = templates.indexOf(requested ?: defaultTemplate)\n                                if (targetPosition >= 0 && selectedItemPosition != targetPosition) {\n                                    setSelection(targetPosition)\n                                }\n                                if (requested != null && requested != defaultTemplate) {\n                                    mEntryEditViewModel.changeTemplate(requested)\n                                }",
                 1
               ]
+            ],
+            "app/build.gradle.kts": [
+              [
+                "        unitTests.isIncludeAndroidResources = true\n",
+                "        unitTests.isIncludeAndroidResources = true\n        unitTests.all {\n            it.systemProperty(\"robolectric.dependency.repo.url\", \"https://repo.maven.apache.org/maven2\")\n        }\n",
+                1
+              ]
+            ],
+            "database/build.gradle.kts": [
+              [
+                "        unitTests {\n            isIncludeAndroidResources = true\n        }\n",
+                "        unitTests {\n            isIncludeAndroidResources = true\n        }\n        unitTests.all {\n            it.systemProperty(\"robolectric.dependency.repo.url\", \"https://repo.maven.apache.org/maven2\")\n        }\n",
+                1
+              ]
             ]
           }
           NEW_FILES = {

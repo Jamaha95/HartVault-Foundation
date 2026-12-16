@@ -775,14 +775,14 @@ jobs:
             "app/build.gradle.kts": [
               [
                 "        unitTests.isIncludeAndroidResources = true\n",
-                "        unitTests.isIncludeAndroidResources = true\n        unitTests.all {\n            it.systemProperty(\"robolectric.dependency.repo.url\", \"https://repo.maven.apache.org/maven2\")\n        }\n",
+                "        unitTests.isIncludeAndroidResources = true\n        unitTests.all {\n            it.systemProperty(\"robolectric.dependency.repo.url\", \"https://repo.maven.apache.org/maven2\")\n            System.getenv(\"HARTVAULT_ROBOLECTRIC_M2\")?.let { repo -> it.systemProperty(\"maven.repo.local\", repo) }\n        }\n",
                 1
               ]
             ],
             "database/build.gradle.kts": [
               [
                 "        unitTests {\n            isIncludeAndroidResources = true\n        }\n",
-                "        unitTests {\n            isIncludeAndroidResources = true\n        }\n        unitTests.all {\n            it.systemProperty(\"robolectric.dependency.repo.url\", \"https://repo.maven.apache.org/maven2\")\n        }\n",
+                "        unitTests {\n            isIncludeAndroidResources = true\n        }\n        unitTests.all {\n            it.systemProperty(\"robolectric.dependency.repo.url\", \"https://repo.maven.apache.org/maven2\")\n            System.getenv(\"HARTVAULT_ROBOLECTRIC_M2\")?.let { repo -> it.systemProperty(\"maven.repo.local\", repo) }\n        }\n",
                 1
               ]
             ],
@@ -922,6 +922,35 @@ jobs:
           tar --exclude=.git -czf "$OUT/HartVault-foundation-corresponding-source.tar.gz" .
           printf 'Upstream commit: %s\nGradle: 8.14.2\nBuild type: non-debuggable TEST, temporary signing key\n' "$COMMIT" > "$OUT/build-info.txt"
           chmod +x gradlew
+          # Robolectric fetches these pinned SDKs outside Gradle; avoid parallel requests
+          # that Maven Central rate-limits. Keep the same SHA-512 verification as Robolectric.
+          export HARTVAULT_ROBOLECTRIC_M2="$WORK/robolectric-m2"
+          fetch_robolectric_sdk() {
+            local version="$1" ext name dest base url sum found
+            dest="$HARTVAULT_ROBOLECTRIC_M2/org/robolectric/android-all-instrumented/$version"
+            mkdir -p "$dest"
+            for ext in pom jar; do
+              name="android-all-instrumented-$version.$ext"
+              found=0
+              for base in https://repo1.maven.org/maven2 https://repo.maven.apache.org/maven2; do
+                url="$base/org/robolectric/android-all-instrumented/$version/$name"
+                if curl --fail --silent --show-error --location --retry 2 --retry-delay 5 --connect-timeout 20 --max-time 180 --proto '=https' --proto-redir '=https' "$url.sha512" -o "$dest/$name.sha512.part" &&
+                   curl --fail --silent --show-error --location --retry 2 --retry-delay 5 --connect-timeout 20 --max-time 300 --proto '=https' --proto-redir '=https' "$url" -o "$dest/$name.part"; then
+                  sum=$(awk 'NR==1 {print $1}' "$dest/$name.sha512.part")
+                  [[ "$sum" =~ ^[[:xdigit:]]{128}$ ]] || { echo "Invalid SHA-512 for $name" >&2; return 1; }
+                  printf '%s  %s\n' "$sum" "$dest/$name.part" | sha512sum --check --strict - || return 1
+                  mv "$dest/$name.part" "$dest/$name"
+                  mv "$dest/$name.sha512.part" "$dest/$name.sha512"
+                  found=1
+                  break
+                fi
+                rm -f "$dest/$name.part" "$dest/$name.sha512.part"
+              done
+              [[ "$found" == 1 ]] || { echo "Unable to download verified Robolectric SDK $name" >&2; return 1; }
+            done
+          }
+          fetch_robolectric_sdk 4.4_r1-robolectric-r2-i4
+          fetch_robolectric_sdk 14-robolectric-10818077-i4
           # Retry only recognised transient network failures, never failing tests or security checks.
           for attempt in 1 2 3 4; do
             log="$WORK/gradle-attempt-$attempt.log"

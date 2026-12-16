@@ -63,6 +63,629 @@ jobs:
               s, n = re.subn(r'<meta-data\s+android:name="com\.google\.android\.backup\.api_key"\s+android:value="\$\{googleAndroidBackupAPIKey\}"\s*/>', '', s)
               if n != 1:
                   raise ValueError('Unexpected backup metadata')
+              # Removing backup attributes and metadata can leave whitespace-only lines.
+              s = re.sub(r'(?m)^[ \t]+
+
+
+          def exclusions(domains, indent):
+              return ''.join(f'{indent}<exclude domain="{d}" path="." />\n' for d in domains)
+
+
+          def legacy_rules():
+              return '<?xml version="1.0" encoding="utf-8"?>\n<full-backup-content>\n' + exclusions(DOMAINS + DEVICE_DOMAINS, '    ') + '</full-backup-content>\n'
+
+
+          def modern_rules():
+              items = exclusions(DOMAINS + DEVICE_DOMAINS, '        ')
+              return '<?xml version="1.0" encoding="utf-8"?>\n<data-extraction-rules>\n    <cloud-backup>\n' + items + '    </cloud-backup>\n    <device-transfer>\n' + items + '    </device-transfer>\n</data-extraction-rules>\n'
+
+
+          def patch_wrapper(s):
+              if 'gradle-8.14.2-bin.zip' not in s or 'distributionSha256Sum=' in s:
+                  raise ValueError('Unexpected Gradle wrapper configuration')
+              return s.rstrip() + '\ndistributionSha256Sum=' + GRADLE_SHA + '\n'
+
+
+          def verify_manifest(s):
+              root = ET.fromstring(s)
+              app = root.find('application')
+              if root.get('package') != PACKAGE or app is None:
+                  raise ValueError('Unexpected final package/application')
+              if app.get(ANDROID + 'allowBackup') != 'false' or app.get(ANDROID + 'usesCleartextTraffic') != 'false':
+                  raise ValueError('Backup or cleartext policy missing')
+              if app.get(ANDROID + 'debuggable', 'false') != 'false' or app.get(ANDROID + 'testOnly', 'false') != 'false':
+                  raise ValueError('Debug/test-only APK rejected')
+              if app.get(ANDROID + 'backupAgent'):
+                  raise ValueError('Unexpected backup agent')
+              perms = {e.get(ANDROID + 'name') for e in root if e.tag.startswith('uses-permission')}
+              if 'android.permission.INTERNET' in perms:
+                  raise ValueError('Foundation must not have internet permission')
+              if 'android.permission.USE_BIOMETRIC' not in perms:
+                  raise ValueError('Biometric permission missing')
+              services = {e.get(ANDROID + 'permission') for e in app.findall('service')}
+              if 'android.permission.BIND_AUTOFILL_SERVICE' not in services:
+                  raise ValueError('Autofill service missing')
+              if 'android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE' not in services:
+                  raise ValueError('Credential provider service missing')
+              return sorted(p for p in perms if p)
+
+
+          def install_verified_wrapper(root, candidate):
+              """Replace a mismatched upstream launcher only with the exact official Gradle JAR."""
+              jar = root / 'gradle/wrapper/gradle-wrapper.jar'
+              current = hashlib.sha256(jar.read_bytes()).hexdigest()
+              print('Upstream wrapper SHA-256:', current, flush=True)
+              data = candidate.read_bytes()
+              actual = hashlib.sha256(data).hexdigest()
+              print('Official wrapper download SHA-256:', actual, flush=True)
+              if actual != WRAPPER_SHA:
+                  raise ValueError('Official Gradle wrapper download checksum mismatch; refusing to execute')
+              if current != WRAPPER_SHA:
+                  jar.write_bytes(data)
+                  print('Replaced upstream wrapper with verified Gradle 8.14.2 wrapper')
+              else:
+                  print('Upstream wrapper already matches official Gradle 8.14.2')
+              if hashlib.sha256(jar.read_bytes()).hexdigest() != WRAPPER_SHA:
+                  raise ValueError('Installed wrapper checksum mismatch')
+
+
+          def prepare(root):
+              gradle = root / 'app/build.gradle.kts'
+              manifest = root / 'app/src/main/AndroidManifest.xml'
+              wrapper = root / 'gradle/wrapper/gradle-wrapper.properties'
+              jar = wrapper.with_name('gradle-wrapper.jar')
+              if hashlib.sha256(jar.read_bytes()).hexdigest() != WRAPPER_SHA:
+                  raise ValueError('Gradle wrapper JAR checksum mismatch')
+              xml = manifest.parent / 'res/xml'
+              new_files = {xml / 'hartvault_no_backup_legacy.xml': legacy_rules(), xml / 'hartvault_no_backup.xml': modern_rules()}
+              if any(p.exists() for p in new_files):
+                  raise ValueError('Overlay already applied or filename collision')
+              changes = {gradle: patch_gradle(gradle.read_text()), manifest: patch_manifest(manifest.read_text()), wrapper: patch_wrapper(wrapper.read_text()), **new_files}
+              for p, value in changes.items():
+                  p.parent.mkdir(parents=True, exist_ok=True)
+                  p.write_text(value, encoding='utf-8')
+                  print('Changed', p.relative_to(root))
+
+
+          if __name__ == '__main__':
+              if len(sys.argv) == 4 and sys.argv[1] == 'replace-wrapper':
+                  install_verified_wrapper(Path(sys.argv[2]), Path(sys.argv[3]))
+              elif len(sys.argv) == 3 and sys.argv[1] == 'prepare':
+                  prepare(Path(sys.argv[2]))
+              elif len(sys.argv) == 3 and sys.argv[1] == 'verify':
+                  print('Final manifest gate passed; permissions:', ', '.join(verify_manifest(Path(sys.argv[2]).read_text())))
+              else:
+                  sys.exit('Usage: prepare_foundation.py replace-wrapper SOURCE_DIR VERIFIED_DOWNLOAD | prepare SOURCE_DIR | verify APK_MANIFEST_XML')
+          HARTVAULT_FILE_END
+          cat > test_overlay.py <<'HARTVAULT_FILE_END'
+          import unittest
+          import tempfile
+          from unittest.mock import patch
+          import xml.etree.ElementTree as ET
+          from prepare_foundation import *
+
+          MANIFEST = '''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+          <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+          <application android:label="@string/app_name" android:allowBackup="true"
+           android:fullBackupContent="@xml/old_backup_rules" android:dataExtractionRules="@xml/backup_rules"
+           android:backupAgent="com.kunzisoft.keepass.backup.SettingsBackupAgent">
+          <meta-data android:name="com.google.android.backup.api_key"
+           android:value="${googleAndroidBackupAPIKey}" />
+          <service android:label="@string/app_name" android:permission="android.permission.BIND_AUTOFILL_SERVICE" />
+          <service android:label="@string/credential_provider_service_name" android:permission="android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE" />
+          </application></manifest>'''
+          GRADLE = '''applicationId = "com.kunzisoft.keepass"
+          versionName = "4.6.2"
+          testApplicationId = "com.kunzisoft.keepass.tests"
+          applicationIdSuffix = ".libre"'''
+
+          class OverlayTest(unittest.TestCase):
+              def final(self):
+                  return patch_manifest(MANIFEST).replace('<manifest ', f'<manifest package="{PACKAGE}" ', 1)
+              def test_package(self):
+                  self.assertIn('applicationId = "com.hartvault.foundation"', patch_gradle(GRADLE))
+                  self.assertIn('applicationIdSuffix = ".libre"', patch_gradle(GRADLE))
+              def test_version_rejected(self):
+                  with self.assertRaises(ValueError): patch_gradle(GRADLE.replace('4.6.2','4.6.3'))
+              def test_duplicate_rejected(self):
+                  with self.assertRaises(ValueError): patch_gradle(GRADLE + GRADLE)
+              def test_manifest(self):
+                  self.assertEqual(verify_manifest(self.final()), ['android.permission.USE_BIOMETRIC'])
+              def test_manifest_no_whitespace_only_lines(self):
+                  source = MANIFEST.replace('<meta-data', '        <meta-data')
+                  patched = patch_manifest(source)
+                  self.assertNotRegex(patched, r'(?m)^[ \t]+
+                  with self.assertRaises(ValueError): verify_manifest(self.final().replace('allowBackup="false"','allowBackup="true"'))
+              def test_internet_rejected(self):
+                  with self.assertRaises(ValueError): verify_manifest(self.final().replace('<application ', '<uses-permission android:name="android.permission.INTERNET"/><application '))
+              def test_debug_rejected(self):
+                  with self.assertRaises(ValueError): verify_manifest(self.final().replace('<application ', '<application android:debuggable="true" '))
+              def test_autofill_missing(self):
+                  with self.assertRaises(ValueError): verify_manifest(self.final().replace('BIND_AUTOFILL_SERVICE','OTHER'))
+              def test_wrong_package(self):
+                  with self.assertRaises(ValueError): verify_manifest(self.final().replace(PACKAGE,'com.other.app'))
+              def test_manifest_mismatch(self):
+                  with self.assertRaises(ValueError): patch_manifest(MANIFEST.replace('allowBackup="true"','allowBackup="false"'))
+              def test_backup_rules(self):
+                  self.assertEqual({e.get('domain') for e in ET.fromstring(legacy_rules())}, set(DOMAINS+DEVICE_DOMAINS))
+                  for node in ET.fromstring(modern_rules()):
+                      self.assertEqual({e.get('domain') for e in node},set(DOMAINS+DEVICE_DOMAINS))
+              def test_wrapper(self):
+                  s=patch_wrapper('distributionUrl=https://services.gradle.org/distributions/gradle-8.14.2-bin.zip')
+                  self.assertIn('distributionSha256Sum='+GRADLE_SHA,s)
+                  with self.assertRaises(ValueError): patch_wrapper(s)
+
+              def test_verified_wrapper_replacement(self):
+                  with tempfile.TemporaryDirectory() as tmp:
+                      root = Path(tmp)
+                      jar = root / 'gradle/wrapper/gradle-wrapper.jar'
+                      jar.parent.mkdir(parents=True)
+                      jar.write_bytes(b'old wrapper')
+                      candidate = root / 'download.jar'
+                      candidate.write_bytes(b'official test fixture')
+                      expected = hashlib.sha256(candidate.read_bytes()).hexdigest()
+                      with patch('prepare_foundation.WRAPPER_SHA', expected):
+                          install_verified_wrapper(root, candidate)
+                          self.assertEqual(jar.read_bytes(), candidate.read_bytes())
+
+              def test_unverified_wrapper_rejected_without_replacement(self):
+                  with tempfile.TemporaryDirectory() as tmp:
+                      root = Path(tmp)
+                      jar = root / 'gradle/wrapper/gradle-wrapper.jar'
+                      jar.parent.mkdir(parents=True)
+                      jar.write_bytes(b'old wrapper')
+                      candidate = root / 'download.jar'
+                      candidate.write_bytes(b'tampered download')
+                      with self.assertRaises(ValueError):
+                          install_verified_wrapper(root, candidate)
+                      self.assertEqual(jar.read_bytes(), b'old wrapper')
+
+          if __name__ == '__main__': unittest.main(verbosity=2)
+          HARTVAULT_FILE_END
+          cat > build.sh <<'HARTVAULT_FILE_END'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          BASE=$(cd "$(dirname "$0")" && pwd)
+          WORK=$(mktemp -d)
+          trap 'rm -rf "$WORK"' EXIT
+          OUT=${1:-"$BASE/output"}
+          mkdir -p "$OUT"
+          OUT=$(cd "$OUT" && pwd)
+          COMMIT=0d061d3c393ee4f67d32e36b0ca7fb219a3f725a
+          export JAVA_HOME="${JAVA_HOME_17_X64:-${JAVA_HOME:?Set JAVA_HOME to JDK 17}}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Set ANDROID_HOME}}"
+          export ANDROID_HOME="$SDK"
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          TOOLS="$SDK/build-tools/36.0.0"
+          ANALYZER="$SDK/cmdline-tools/latest/bin/apkanalyzer"
+          "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;25.2.9519653' 'cmake;3.22.1'
+          cd "$WORK"
+          git init -q upstream
+          cd upstream
+          git remote add origin https://github.com/Kunzisoft/KeePassDX.git
+          git fetch --depth=1 origin refs/tags/4.6.2:refs/tags/4.6.2
+          test "$(git rev-parse 'refs/tags/4.6.2^{commit}')" = "$COMMIT"
+          git checkout --detach "$COMMIT"
+          git submodule update --init --recursive
+          # Retrieve the official launcher from Gradle's own pinned release tag, not from a third party.
+          # Its independently published SHA-256 is enforced before it can be executed.
+          curl --fail --show-error --silent --location --retry 3 --connect-timeout 20 --max-time 180 \
+            --proto '=https' --proto-redir '=https' \
+            'https://raw.githubusercontent.com/gradle/gradle/v8.14.2/gradle/wrapper/gradle-wrapper.jar' \
+            --output "$WORK/official-gradle-wrapper.jar"
+          python3 "$BASE/prepare_foundation.py" replace-wrapper . "$WORK/official-gradle-wrapper.jar"
+          python3 "$BASE/prepare_foundation.py" prepare .
+          git diff --check
+          git diff --stat
+          git diff --binary > "$OUT/upstream-changes.patch"
+          # Capture corresponding source (including any submodule contents) before Gradle creates outputs.
+          tar --exclude=.git -czf "$OUT/HartVault-foundation-corresponding-source.tar.gz" .
+          printf 'Upstream commit: %s\nGradle: 8.14.2\nBuild type: non-debuggable TEST, temporary signing key\n' "$COMMIT" > "$OUT/build-info.txt"
+          chmod +x gradlew
+          ./gradlew --no-daemon :database:testReleaseUnitTest :app:testLibreReleaseUnitTest :app:assembleLibreRelease
+          mapfile -t apks < <(find app/build/outputs/apk/libre/release -type f -name '*-unsigned.apk')
+          [[ ${#apks[@]} -eq 1 ]]
+          # Verify alignment and sign with one temporary, disposable key. Never upload the key.
+          "$TOOLS/zipalign" -P 16 -f 4 "${apks[0]}" "$WORK/aligned.apk"
+          PASS=$(openssl rand -hex 24)
+          export PASS
+          keytool -genkeypair -keystore "$WORK/test.p12" -storetype PKCS12 -storepass:env PASS -keypass:env PASS -alias hartvault-test -keyalg RSA -keysize 3072 -validity 3650 -dname 'CN=HartVault Foundation TEST'
+          "$TOOLS/apksigner" sign --ks "$WORK/test.p12" --ks-key-alias hartvault-test --ks-pass env:PASS --key-pass env:PASS --out "$WORK/final.apk" "$WORK/aligned.apk"
+          unset PASS
+          "$TOOLS/apksigner" verify --verbose --print-certs "$WORK/final.apk" | tee "$OUT/signature-report.txt"
+          "$TOOLS/zipalign" -c -P 16 4 "$WORK/final.apk"
+          "$ANALYZER" manifest print "$WORK/final.apk" > "$OUT/AndroidManifest.xml"
+          python3 "$BASE/prepare_foundation.py" verify "$OUT/AndroidManifest.xml" | tee "$OUT/manifest-check.txt"
+          cp "$WORK/final.apk" "$OUT/HartVault-Foundation-TEST.apk"
+          cd "$OUT"
+          sha256sum HartVault-Foundation-TEST.apk > SHA256SUMS.txt
+          printf 'Upstream Gradle unit-test tasks and APK manifest/signature gates completed. Device and security review still required.\n' >> build-info.txt
+          HARTVAULT_FILE_END
+          python3 test_overlay.py
+      - name: Build pinned KeePassDX foundation and verify APK
+        shell: bash
+        run: |
+          bash "$RUNNER_TEMP/hartvault/build.sh" "$GITHUB_WORKSPACE/hartvault-output"
+      - name: Downloadable APK and corresponding source
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: HartVault-Foundation-TEST
+          path: hartvault-output/
+          if-no-files-found: error
+          retention-days: 7
+, '', s)
+              ET.fromstring(s)
+              return s
+
+
+          def exclusions(domains, indent):
+              return ''.join(f'{indent}<exclude domain="{d}" path="." />\n' for d in domains)
+
+
+          def legacy_rules():
+              return '<?xml version="1.0" encoding="utf-8"?>\n<full-backup-content>\n' + exclusions(DOMAINS + DEVICE_DOMAINS, '    ') + '</full-backup-content>\n'
+
+
+          def modern_rules():
+              items = exclusions(DOMAINS + DEVICE_DOMAINS, '        ')
+              return '<?xml version="1.0" encoding="utf-8"?>\n<data-extraction-rules>\n    <cloud-backup>\n' + items + '    </cloud-backup>\n    <device-transfer>\n' + items + '    </device-transfer>\n</data-extraction-rules>\n'
+
+
+          def patch_wrapper(s):
+              if 'gradle-8.14.2-bin.zip' not in s or 'distributionSha256Sum=' in s:
+                  raise ValueError('Unexpected Gradle wrapper configuration')
+              return s.rstrip() + '\ndistributionSha256Sum=' + GRADLE_SHA + '\n'
+
+
+          def verify_manifest(s):
+              root = ET.fromstring(s)
+              app = root.find('application')
+              if root.get('package') != PACKAGE or app is None:
+                  raise ValueError('Unexpected final package/application')
+              if app.get(ANDROID + 'allowBackup') != 'false' or app.get(ANDROID + 'usesCleartextTraffic') != 'false':
+                  raise ValueError('Backup or cleartext policy missing')
+              if app.get(ANDROID + 'debuggable', 'false') != 'false' or app.get(ANDROID + 'testOnly', 'false') != 'false':
+                  raise ValueError('Debug/test-only APK rejected')
+              if app.get(ANDROID + 'backupAgent'):
+                  raise ValueError('Unexpected backup agent')
+              perms = {e.get(ANDROID + 'name') for e in root if e.tag.startswith('uses-permission')}
+              if 'android.permission.INTERNET' in perms:
+                  raise ValueError('Foundation must not have internet permission')
+              if 'android.permission.USE_BIOMETRIC' not in perms:
+                  raise ValueError('Biometric permission missing')
+              services = {e.get(ANDROID + 'permission') for e in app.findall('service')}
+              if 'android.permission.BIND_AUTOFILL_SERVICE' not in services:
+                  raise ValueError('Autofill service missing')
+              if 'android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE' not in services:
+                  raise ValueError('Credential provider service missing')
+              return sorted(p for p in perms if p)
+
+
+          def install_verified_wrapper(root, candidate):
+              """Replace a mismatched upstream launcher only with the exact official Gradle JAR."""
+              jar = root / 'gradle/wrapper/gradle-wrapper.jar'
+              current = hashlib.sha256(jar.read_bytes()).hexdigest()
+              print('Upstream wrapper SHA-256:', current, flush=True)
+              data = candidate.read_bytes()
+              actual = hashlib.sha256(data).hexdigest()
+              print('Official wrapper download SHA-256:', actual, flush=True)
+              if actual != WRAPPER_SHA:
+                  raise ValueError('Official Gradle wrapper download checksum mismatch; refusing to execute')
+              if current != WRAPPER_SHA:
+                  jar.write_bytes(data)
+                  print('Replaced upstream wrapper with verified Gradle 8.14.2 wrapper')
+              else:
+                  print('Upstream wrapper already matches official Gradle 8.14.2')
+              if hashlib.sha256(jar.read_bytes()).hexdigest() != WRAPPER_SHA:
+                  raise ValueError('Installed wrapper checksum mismatch')
+
+
+          def prepare(root):
+              gradle = root / 'app/build.gradle.kts'
+              manifest = root / 'app/src/main/AndroidManifest.xml'
+              wrapper = root / 'gradle/wrapper/gradle-wrapper.properties'
+              jar = wrapper.with_name('gradle-wrapper.jar')
+              if hashlib.sha256(jar.read_bytes()).hexdigest() != WRAPPER_SHA:
+                  raise ValueError('Gradle wrapper JAR checksum mismatch')
+              xml = manifest.parent / 'res/xml'
+              new_files = {xml / 'hartvault_no_backup_legacy.xml': legacy_rules(), xml / 'hartvault_no_backup.xml': modern_rules()}
+              if any(p.exists() for p in new_files):
+                  raise ValueError('Overlay already applied or filename collision')
+              changes = {gradle: patch_gradle(gradle.read_text()), manifest: patch_manifest(manifest.read_text()), wrapper: patch_wrapper(wrapper.read_text()), **new_files}
+              for p, value in changes.items():
+                  p.parent.mkdir(parents=True, exist_ok=True)
+                  p.write_text(value, encoding='utf-8')
+                  print('Changed', p.relative_to(root))
+
+
+          if __name__ == '__main__':
+              if len(sys.argv) == 4 and sys.argv[1] == 'replace-wrapper':
+                  install_verified_wrapper(Path(sys.argv[2]), Path(sys.argv[3]))
+              elif len(sys.argv) == 3 and sys.argv[1] == 'prepare':
+                  prepare(Path(sys.argv[2]))
+              elif len(sys.argv) == 3 and sys.argv[1] == 'verify':
+                  print('Final manifest gate passed; permissions:', ', '.join(verify_manifest(Path(sys.argv[2]).read_text())))
+              else:
+                  sys.exit('Usage: prepare_foundation.py replace-wrapper SOURCE_DIR VERIFIED_DOWNLOAD | prepare SOURCE_DIR | verify APK_MANIFEST_XML')
+          HARTVAULT_FILE_END
+          cat > test_overlay.py <<'HARTVAULT_FILE_END'
+          import unittest
+          import tempfile
+          from unittest.mock import patch
+          import xml.etree.ElementTree as ET
+          from prepare_foundation import *
+
+          MANIFEST = '''<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+          <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+          <application android:label="@string/app_name" android:allowBackup="true"
+           android:fullBackupContent="@xml/old_backup_rules" android:dataExtractionRules="@xml/backup_rules"
+           android:backupAgent="com.kunzisoft.keepass.backup.SettingsBackupAgent">
+          <meta-data android:name="com.google.android.backup.api_key"
+           android:value="${googleAndroidBackupAPIKey}" />
+          <service android:label="@string/app_name" android:permission="android.permission.BIND_AUTOFILL_SERVICE" />
+          <service android:label="@string/credential_provider_service_name" android:permission="android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE" />
+          </application></manifest>'''
+          GRADLE = '''applicationId = "com.kunzisoft.keepass"
+          versionName = "4.6.2"
+          testApplicationId = "com.kunzisoft.keepass.tests"
+          applicationIdSuffix = ".libre"'''
+
+          class OverlayTest(unittest.TestCase):
+              def final(self):
+                  return patch_manifest(MANIFEST).replace('<manifest ', f'<manifest package="{PACKAGE}" ', 1)
+              def test_package(self):
+                  self.assertIn('applicationId = "com.hartvault.foundation"', patch_gradle(GRADLE))
+                  self.assertIn('applicationIdSuffix = ".libre"', patch_gradle(GRADLE))
+              def test_version_rejected(self):
+                  with self.assertRaises(ValueError): patch_gradle(GRADLE.replace('4.6.2','4.6.3'))
+              def test_duplicate_rejected(self):
+                  with self.assertRaises(ValueError): patch_gradle(GRADLE + GRADLE)
+              def test_manifest(self):
+                  self.assertEqual(verify_manifest(self.final()), ['android.permission.USE_BIOMETRIC'])
+              def test_backup_rejected(self):
+                  with self.assertRaises(ValueError): verify_manifest(self.final().replace('allowBackup="false"','allowBackup="true"'))
+              def test_internet_rejected(self):
+                  with self.assertRaises(ValueError): verify_manifest(self.final().replace('<application ', '<uses-permission android:name="android.permission.INTERNET"/><application '))
+              def test_debug_rejected(self):
+                  with self.assertRaises(ValueError): verify_manifest(self.final().replace('<application ', '<application android:debuggable="true" '))
+              def test_autofill_missing(self):
+                  with self.assertRaises(ValueError): verify_manifest(self.final().replace('BIND_AUTOFILL_SERVICE','OTHER'))
+              def test_wrong_package(self):
+                  with self.assertRaises(ValueError): verify_manifest(self.final().replace(PACKAGE,'com.other.app'))
+              def test_manifest_mismatch(self):
+                  with self.assertRaises(ValueError): patch_manifest(MANIFEST.replace('allowBackup="true"','allowBackup="false"'))
+              def test_backup_rules(self):
+                  self.assertEqual({e.get('domain') for e in ET.fromstring(legacy_rules())}, set(DOMAINS+DEVICE_DOMAINS))
+                  for node in ET.fromstring(modern_rules()):
+                      self.assertEqual({e.get('domain') for e in node},set(DOMAINS+DEVICE_DOMAINS))
+              def test_wrapper(self):
+                  s=patch_wrapper('distributionUrl=https://services.gradle.org/distributions/gradle-8.14.2-bin.zip')
+                  self.assertIn('distributionSha256Sum='+GRADLE_SHA,s)
+                  with self.assertRaises(ValueError): patch_wrapper(s)
+
+              def test_verified_wrapper_replacement(self):
+                  with tempfile.TemporaryDirectory() as tmp:
+                      root = Path(tmp)
+                      jar = root / 'gradle/wrapper/gradle-wrapper.jar'
+                      jar.parent.mkdir(parents=True)
+                      jar.write_bytes(b'old wrapper')
+                      candidate = root / 'download.jar'
+                      candidate.write_bytes(b'official test fixture')
+                      expected = hashlib.sha256(candidate.read_bytes()).hexdigest()
+                      with patch('prepare_foundation.WRAPPER_SHA', expected):
+                          install_verified_wrapper(root, candidate)
+                          self.assertEqual(jar.read_bytes(), candidate.read_bytes())
+
+              def test_unverified_wrapper_rejected_without_replacement(self):
+                  with tempfile.TemporaryDirectory() as tmp:
+                      root = Path(tmp)
+                      jar = root / 'gradle/wrapper/gradle-wrapper.jar'
+                      jar.parent.mkdir(parents=True)
+                      jar.write_bytes(b'old wrapper')
+                      candidate = root / 'download.jar'
+                      candidate.write_bytes(b'tampered download')
+                      with self.assertRaises(ValueError):
+                          install_verified_wrapper(root, candidate)
+                      self.assertEqual(jar.read_bytes(), b'old wrapper')
+
+          if __name__ == '__main__': unittest.main(verbosity=2)
+          HARTVAULT_FILE_END
+          cat > build.sh <<'HARTVAULT_FILE_END'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          BASE=$(cd "$(dirname "$0")" && pwd)
+          WORK=$(mktemp -d)
+          trap 'rm -rf "$WORK"' EXIT
+          OUT=${1:-"$BASE/output"}
+          mkdir -p "$OUT"
+          OUT=$(cd "$OUT" && pwd)
+          COMMIT=0d061d3c393ee4f67d32e36b0ca7fb219a3f725a
+          export JAVA_HOME="${JAVA_HOME_17_X64:-${JAVA_HOME:?Set JAVA_HOME to JDK 17}}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Set ANDROID_HOME}}"
+          export ANDROID_HOME="$SDK"
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          TOOLS="$SDK/build-tools/36.0.0"
+          ANALYZER="$SDK/cmdline-tools/latest/bin/apkanalyzer"
+          "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;25.2.9519653' 'cmake;3.22.1'
+          cd "$WORK"
+          git init -q upstream
+          cd upstream
+          git remote add origin https://github.com/Kunzisoft/KeePassDX.git
+          git fetch --depth=1 origin refs/tags/4.6.2:refs/tags/4.6.2
+          test "$(git rev-parse 'refs/tags/4.6.2^{commit}')" = "$COMMIT"
+          git checkout --detach "$COMMIT"
+          git submodule update --init --recursive
+          # Retrieve the official launcher from Gradle's own pinned release tag, not from a third party.
+          # Its independently published SHA-256 is enforced before it can be executed.
+          curl --fail --show-error --silent --location --retry 3 --connect-timeout 20 --max-time 180 \
+            --proto '=https' --proto-redir '=https' \
+            'https://raw.githubusercontent.com/gradle/gradle/v8.14.2/gradle/wrapper/gradle-wrapper.jar' \
+            --output "$WORK/official-gradle-wrapper.jar"
+          python3 "$BASE/prepare_foundation.py" replace-wrapper . "$WORK/official-gradle-wrapper.jar"
+          python3 "$BASE/prepare_foundation.py" prepare .
+          git diff --check
+          git diff --stat
+          git diff --binary > "$OUT/upstream-changes.patch"
+          # Capture corresponding source (including any submodule contents) before Gradle creates outputs.
+          tar --exclude=.git -czf "$OUT/HartVault-foundation-corresponding-source.tar.gz" .
+          printf 'Upstream commit: %s\nGradle: 8.14.2\nBuild type: non-debuggable TEST, temporary signing key\n' "$COMMIT" > "$OUT/build-info.txt"
+          chmod +x gradlew
+          ./gradlew --no-daemon :database:testReleaseUnitTest :app:testLibreReleaseUnitTest :app:assembleLibreRelease
+          mapfile -t apks < <(find app/build/outputs/apk/libre/release -type f -name '*-unsigned.apk')
+          [[ ${#apks[@]} -eq 1 ]]
+          # Verify alignment and sign with one temporary, disposable key. Never upload the key.
+          "$TOOLS/zipalign" -P 16 -f 4 "${apks[0]}" "$WORK/aligned.apk"
+          PASS=$(openssl rand -hex 24)
+          export PASS
+          keytool -genkeypair -keystore "$WORK/test.p12" -storetype PKCS12 -storepass:env PASS -keypass:env PASS -alias hartvault-test -keyalg RSA -keysize 3072 -validity 3650 -dname 'CN=HartVault Foundation TEST'
+          "$TOOLS/apksigner" sign --ks "$WORK/test.p12" --ks-key-alias hartvault-test --ks-pass env:PASS --key-pass env:PASS --out "$WORK/final.apk" "$WORK/aligned.apk"
+          unset PASS
+          "$TOOLS/apksigner" verify --verbose --print-certs "$WORK/final.apk" | tee "$OUT/signature-report.txt"
+          "$TOOLS/zipalign" -c -P 16 4 "$WORK/final.apk"
+          "$ANALYZER" manifest print "$WORK/final.apk" > "$OUT/AndroidManifest.xml"
+          python3 "$BASE/prepare_foundation.py" verify "$OUT/AndroidManifest.xml" | tee "$OUT/manifest-check.txt"
+          cp "$WORK/final.apk" "$OUT/HartVault-Foundation-TEST.apk"
+          cd "$OUT"
+          sha256sum HartVault-Foundation-TEST.apk > SHA256SUMS.txt
+          printf 'Upstream Gradle unit-test tasks and APK manifest/signature gates completed. Device and security review still required.\n' >> build-info.txt
+          HARTVAULT_FILE_END
+          python3 test_overlay.py
+      - name: Build pinned KeePassDX foundation and verify APK
+        shell: bash
+        run: |
+          bash "$RUNNER_TEMP/hartvault/build.sh" "$GITHUB_WORKSPACE/hartvault-output"
+      - name: Downloadable APK and corresponding source
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: HartVault-Foundation-TEST
+          path: hartvault-output/
+          if-no-files-found: error
+          retention-days: 7
+)
+                  ET.fromstring(patched)
+              def test_backup_rejected(self):
+                  with self.assertRaises(ValueError): verify_manifest(self.final().replace('allowBackup="false"','allowBackup="true"'))
+              def test_internet_rejected(self):
+                  with self.assertRaises(ValueError): verify_manifest(self.final().replace('<application ', '<uses-permission android:name="android.permission.INTERNET"/><application '))
+              def test_debug_rejected(self):
+                  with self.assertRaises(ValueError): verify_manifest(self.final().replace('<application ', '<application android:debuggable="true" '))
+              def test_autofill_missing(self):
+                  with self.assertRaises(ValueError): verify_manifest(self.final().replace('BIND_AUTOFILL_SERVICE','OTHER'))
+              def test_wrong_package(self):
+                  with self.assertRaises(ValueError): verify_manifest(self.final().replace(PACKAGE,'com.other.app'))
+              def test_manifest_mismatch(self):
+                  with self.assertRaises(ValueError): patch_manifest(MANIFEST.replace('allowBackup="true"','allowBackup="false"'))
+              def test_backup_rules(self):
+                  self.assertEqual({e.get('domain') for e in ET.fromstring(legacy_rules())}, set(DOMAINS+DEVICE_DOMAINS))
+                  for node in ET.fromstring(modern_rules()):
+                      self.assertEqual({e.get('domain') for e in node},set(DOMAINS+DEVICE_DOMAINS))
+              def test_wrapper(self):
+                  s=patch_wrapper('distributionUrl=https://services.gradle.org/distributions/gradle-8.14.2-bin.zip')
+                  self.assertIn('distributionSha256Sum='+GRADLE_SHA,s)
+                  with self.assertRaises(ValueError): patch_wrapper(s)
+
+              def test_verified_wrapper_replacement(self):
+                  with tempfile.TemporaryDirectory() as tmp:
+                      root = Path(tmp)
+                      jar = root / 'gradle/wrapper/gradle-wrapper.jar'
+                      jar.parent.mkdir(parents=True)
+                      jar.write_bytes(b'old wrapper')
+                      candidate = root / 'download.jar'
+                      candidate.write_bytes(b'official test fixture')
+                      expected = hashlib.sha256(candidate.read_bytes()).hexdigest()
+                      with patch('prepare_foundation.WRAPPER_SHA', expected):
+                          install_verified_wrapper(root, candidate)
+                          self.assertEqual(jar.read_bytes(), candidate.read_bytes())
+
+              def test_unverified_wrapper_rejected_without_replacement(self):
+                  with tempfile.TemporaryDirectory() as tmp:
+                      root = Path(tmp)
+                      jar = root / 'gradle/wrapper/gradle-wrapper.jar'
+                      jar.parent.mkdir(parents=True)
+                      jar.write_bytes(b'old wrapper')
+                      candidate = root / 'download.jar'
+                      candidate.write_bytes(b'tampered download')
+                      with self.assertRaises(ValueError):
+                          install_verified_wrapper(root, candidate)
+                      self.assertEqual(jar.read_bytes(), b'old wrapper')
+
+          if __name__ == '__main__': unittest.main(verbosity=2)
+          HARTVAULT_FILE_END
+          cat > build.sh <<'HARTVAULT_FILE_END'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          BASE=$(cd "$(dirname "$0")" && pwd)
+          WORK=$(mktemp -d)
+          trap 'rm -rf "$WORK"' EXIT
+          OUT=${1:-"$BASE/output"}
+          mkdir -p "$OUT"
+          OUT=$(cd "$OUT" && pwd)
+          COMMIT=0d061d3c393ee4f67d32e36b0ca7fb219a3f725a
+          export JAVA_HOME="${JAVA_HOME_17_X64:-${JAVA_HOME:?Set JAVA_HOME to JDK 17}}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Set ANDROID_HOME}}"
+          export ANDROID_HOME="$SDK"
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          TOOLS="$SDK/build-tools/36.0.0"
+          ANALYZER="$SDK/cmdline-tools/latest/bin/apkanalyzer"
+          "$SDKMANAGER" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;25.2.9519653' 'cmake;3.22.1'
+          cd "$WORK"
+          git init -q upstream
+          cd upstream
+          git remote add origin https://github.com/Kunzisoft/KeePassDX.git
+          git fetch --depth=1 origin refs/tags/4.6.2:refs/tags/4.6.2
+          test "$(git rev-parse 'refs/tags/4.6.2^{commit}')" = "$COMMIT"
+          git checkout --detach "$COMMIT"
+          git submodule update --init --recursive
+          # Retrieve the official launcher from Gradle's own pinned release tag, not from a third party.
+          # Its independently published SHA-256 is enforced before it can be executed.
+          curl --fail --show-error --silent --location --retry 3 --connect-timeout 20 --max-time 180 \
+            --proto '=https' --proto-redir '=https' \
+            'https://raw.githubusercontent.com/gradle/gradle/v8.14.2/gradle/wrapper/gradle-wrapper.jar' \
+            --output "$WORK/official-gradle-wrapper.jar"
+          python3 "$BASE/prepare_foundation.py" replace-wrapper . "$WORK/official-gradle-wrapper.jar"
+          python3 "$BASE/prepare_foundation.py" prepare .
+          git diff --check
+          git diff --stat
+          git diff --binary > "$OUT/upstream-changes.patch"
+          # Capture corresponding source (including any submodule contents) before Gradle creates outputs.
+          tar --exclude=.git -czf "$OUT/HartVault-foundation-corresponding-source.tar.gz" .
+          printf 'Upstream commit: %s\nGradle: 8.14.2\nBuild type: non-debuggable TEST, temporary signing key\n' "$COMMIT" > "$OUT/build-info.txt"
+          chmod +x gradlew
+          ./gradlew --no-daemon :database:testReleaseUnitTest :app:testLibreReleaseUnitTest :app:assembleLibreRelease
+          mapfile -t apks < <(find app/build/outputs/apk/libre/release -type f -name '*-unsigned.apk')
+          [[ ${#apks[@]} -eq 1 ]]
+          # Verify alignment and sign with one temporary, disposable key. Never upload the key.
+          "$TOOLS/zipalign" -P 16 -f 4 "${apks[0]}" "$WORK/aligned.apk"
+          PASS=$(openssl rand -hex 24)
+          export PASS
+          keytool -genkeypair -keystore "$WORK/test.p12" -storetype PKCS12 -storepass:env PASS -keypass:env PASS -alias hartvault-test -keyalg RSA -keysize 3072 -validity 3650 -dname 'CN=HartVault Foundation TEST'
+          "$TOOLS/apksigner" sign --ks "$WORK/test.p12" --ks-key-alias hartvault-test --ks-pass env:PASS --key-pass env:PASS --out "$WORK/final.apk" "$WORK/aligned.apk"
+          unset PASS
+          "$TOOLS/apksigner" verify --verbose --print-certs "$WORK/final.apk" | tee "$OUT/signature-report.txt"
+          "$TOOLS/zipalign" -c -P 16 4 "$WORK/final.apk"
+          "$ANALYZER" manifest print "$WORK/final.apk" > "$OUT/AndroidManifest.xml"
+          python3 "$BASE/prepare_foundation.py" verify "$OUT/AndroidManifest.xml" | tee "$OUT/manifest-check.txt"
+          cp "$WORK/final.apk" "$OUT/HartVault-Foundation-TEST.apk"
+          cd "$OUT"
+          sha256sum HartVault-Foundation-TEST.apk > SHA256SUMS.txt
+          printf 'Upstream Gradle unit-test tasks and APK manifest/signature gates completed. Device and security review still required.\n' >> build-info.txt
+          HARTVAULT_FILE_END
+          python3 test_overlay.py
+      - name: Build pinned KeePassDX foundation and verify APK
+        shell: bash
+        run: |
+          bash "$RUNNER_TEMP/hartvault/build.sh" "$GITHUB_WORKSPACE/hartvault-output"
+      - name: Downloadable APK and corresponding source
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: HartVault-Foundation-TEST
+          path: hartvault-output/
+          if-no-files-found: error
+          retention-days: 7
+, '', s)
               ET.fromstring(s)
               return s
 
